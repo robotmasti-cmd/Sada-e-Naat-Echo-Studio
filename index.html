@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="gu">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Sada-e-Naat Echo Studio</title>
+<style>
+*{box-sizing:border-box}
+body{
+ margin:0;background:#071b16;color:white;
+ font-family:Arial,sans-serif;padding:18px;
+}
+.app{max-width:500px;margin:auto}
+header{text-align:center;padding:22px 5px}
+.logo{font-size:48px}
+h1{color:#e5c36b;font-size:27px;margin:8px 0}
+.sub{color:#b9c9bd}
+.card{
+ background:#102b22;border:1px solid #315b45;
+ padding:18px;border-radius:17px;margin:15px 0;
+}
+h3{color:#e5c36b;margin-top:0}
+button,.upload{
+ display:block;width:100%;padding:14px;
+ margin:10px 0;border:0;border-radius:10px;
+ background:#c9a64e;color:#102017;
+ font-size:16px;font-weight:bold;
+}
+button:disabled{opacity:.4}
+.secondary{background:#244b3b;color:white}
+input[type=range]{width:100%;accent-color:#d8b65b}
+input[type=file]{width:100%;margin:12px 0}
+label{display:block;margin:17px 0 7px}
+audio{width:100%;margin-top:12px}
+.status{text-align:center;color:#e5c36b;min-height:22px}
+footer{text-align:center;color:#9db5a5;font-size:12px;padding:20px}
+</style>
+</head>
+<body>
+<div class="app">
+
+<header>
+<div class="logo">🎙️🌙</div>
+<h1>Sada-e-Naat</h1>
+<div class="sub">Echo Audio Studio</div>
+<p>નાત શરીફ રેકોર્ડ કરો અને સુંદર અવાજ બનાવો</p>
+</header>
+
+<div class="card">
+<h3>🎤 Voice Recording</h3>
+<button id="record">🔴 Start Recording</button>
+<button id="stop" class="secondary" disabled>⏹ Stop Recording</button>
+<div id="status" class="status">Ready to record</div>
+</div>
+
+<div class="card">
+<h3>🎵 Upload Audio</h3>
+<input type="file" id="upload" accept="audio/*">
+<audio id="audio" controls></audio>
+</div>
+
+<div class="card">
+<h3>🎧 Audio Effects</h3>
+
+<label>Echo: <span id="echoValue">30</span>%</label>
+<input type="range" id="echo" min="0" max="80" value="30">
+
+<label>Reverb: <span id="reverbValue">20</span>%</label>
+<input type="range" id="reverb" min="0" max="80" value="20">
+
+<label>Volume: <span id="volumeValue">100</span>%</label>
+<input type="range" id="volume" min="0" max="150" value="100">
+
+<button id="preview">▶ Preview with Effects</button>
+<button id="stopPreview" class="secondary">⏹ Stop Preview</button>
+<button id="download">⬇ Download Processed WAV</button>
+<div id="exportStatus" class="status"></div>
+</div>
+
+<footer>
+Sada-e-Naat Echo Studio<br>
+Made with ❤️ for Naat Lovers
+</footer>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+
+let audioBuffer = null;
+let recorder = null;
+let stream = null;
+let chunks = [];
+let ctx = null;
+let source = null;
+
+function status(message){
+ $("status").textContent = message;
+}
+
+async function getContext(){
+ if(!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
+ if(ctx.state === "suspended") await ctx.resume();
+ return ctx;
+}
+
+async function loadAudio(file){
+ try{
+  const context = await getContext();
+  const data = await file.arrayBuffer();
+  audioBuffer = await context.decodeAudioData(data);
+  $("audio").src = URL.createObjectURL(file);
+  $("exportStatus").textContent = "Audio loaded successfully!";
+ }catch(e){
+  alert("Audio load થઈ શક્યું નથી. બીજી ફાઇલ અજમાવો.");
+ }
+}
+
+$("upload").addEventListener("change",e=>{
+ const file = e.target.files[0];
+ if(file) loadAudio(file);
+});
+
+$("record").onclick = async ()=>{
+ try{
+  stream = await navigator.mediaDevices.getUserMedia({audio:true});
+  chunks = [];
+  recorder = new MediaRecorder(stream);
+
+  recorder.ondataavailable = e=>{
+   if(e.data.size) chunks.push(e.data);
+  };
+
+  recorder.onstop = async ()=>{
+   const blob = new Blob(chunks,{type:recorder.mimeType});
+   const file = new File([blob],"my-naat-recording.webm",{type:blob.type});
+   await loadAudio(file);
+   stream.getTracks().forEach(t=>t.stop());
+   status("Recording saved! 🎵");
+  };
+
+  recorder.start();
+  $("record").disabled = true;
+  $("stop").disabled = false;
+  status("🔴 Recording...");
+ }catch(e){
+  alert("Microphone permission આપો. HTTPS પર આ એપ ખોલો.");
+ }
+};
+
+$("stop").onclick = ()=>{
+ if(recorder && recorder.state!=="inactive"){
+  recorder.stop();
+  $("record").disabled = false;
+  $("stop").disabled = true;
+ }
+};
+
+["echo","reverb","volume"].forEach(id=>{
+ $(id).oninput = ()=>{
+  $(id+"Value").textContent = $(id).value;
+ };
+});
+
+function makeImpulse(context){
+ const length = context.sampleRate * 2;
+ const impulse = context.createBuffer(2,length,context.sampleRate);
+
+ for(let channel=0;channel<2;channel++){
+  const data=impulse.getChannelData(channel);
+  for(let i=0;i<length;i++){
+   data[i]=(Math.random()*2-1)*Math.pow(1-i/length,3);
+  }
+ }
+ return impulse;
+}
+
+function connectEffects(context,input,output){
+ const dry = context.createGain();
+ const wet = context.createGain();
+ const master = context.createGain();
+
+ const delay = context.createDelay(1);
+ const feedback = context.createGain();
+
+ const convolver = context.createConvolver();
+ convolver.buffer = makeImpulse(context);
+
+ const reverbGain = context.createGain();
+
+ const echoAmount = Number($("echo").value)/100;
+ const reverbAmount = Number($("reverb").value)/100;
+ const volume = Number($("volume").value)/100;
+
+ dry.gain.value = 1;
+ wet.gain.value = echoAmount;
+ delay.delayTime.value = 0.32;
+ feedback.gain.value = 0.30;
+ reverbGain.gain.value = reverbAmount;
+ master.gain.value = volume;
+
+ input.connect(dry);
+ dry.connect(master);
+
+ input.connect(delay);
+ delay.connect(wet);
+ wet.connect(master);
+ delay.connect(feedback);
+ feedback.connect(delay);
+
+ input.connect(convolver);
+ convolver.connect(reverbGain);
+ reverbGain.connect(master);
+
+ master.connect(output);
+}
+
+function stopPlayback(){
+ if(source){
+  try{source.stop()}catch(e){}
+  source.disconnect();
+  source=null;
+ }
+}
+
+$("preview").onclick = async ()=>{
+ if(!audioBuffer){
+  alert("પહેલા Audio Upload અથવા Record કરો.");
+  return;
+ }
+ try{
+  const context=await getContext();
+  stopPlayback();
+
+  source=context.createBufferSource();
+  source.buffer=audioBuffer;
+  connectEffects(context,source,context.destination);
+  source.start();
+  source.onended=()=>{source=null};
+ }catch(e){
+  alert("Audio playback error.");
+ }
+};
+
+$("stopPreview").onclick=stopPlayback;
+
+function encodeWav(buffer){
+ const channels=buffer.numberOfChannels;
+ const rate=buffer.sampleRate;
+ const length=buffer.length;
+ const bytes=44+length*channels*2;
+ const ab=new ArrayBuffer(bytes);
+ const view=new DataView(ab);
+
+ function writeString(offset,string){
+  for(let i=0;i<string.length;i++)
+   view.setUint8(offset+i,string.charCodeAt(i));
+ }
+
+ writeString(0,"RIFF");
+ view.setUint32(4,bytes-8,true);
+ writeString(8,"WAVE");
+ writeString(12,"fmt ");
+ view.setUint32(16,16,true);
+ view.setUint16(20,1,true);
+ view.setUint16(22,channels,true);
+ view.setUint32(24,rate,true);
+ view.setUint32(28,rate*channels*2,true);
+ view.setUint16(32,channels*2,true);
+ view.setUint16(34,16,true);
+ writeString(36,"data");
+ view.setUint32(40,bytes-44,true);
+
+ const data=[];
+ for(let c=0;c<channels;c++) data.push(buffer.getChannelData(c));
+
+ let offset=44;
+ for(let i=0;i<length;i++){
+  for(let c=0;c<channels;c++){
+   let sample=Math.max(-1,Math.min(1,data[c][i]));
+   view.setInt16(offset,sample<0?sample*32768:sample*32767,true);
+   offset+=2;
+  }
+ }
+ return new Blob([ab],{type:"audio/wav"});
+}
+
+$("download").onclick=async ()=>{
+ if(!audioBuffer){
+  alert("પહેલા Audio Upload અથવા Record કરો.");
+  return;
+ }
+ try{
+  $("exportStatus").textContent="Processing audio...";
+
+  const offline=new OfflineAudioContext(
+   audioBuffer.numberOfChannels,
+   audioBuffer.length,
+   audioBuffer.sampleRate
+  );
+
+  const offlineSource=offline.createBufferSource();
+  offlineSource.buffer=audioBuffer;
+
+  connectEffects(offline,offlineSource,offline.destination);
+  offlineSource.start();
+
+  const rendered=await offline.startRendering();
+  const wav=encodeWav(rendered);
+  const url=URL.createObjectURL(wav);
+
+  const link=document.createElement("a");
+  link.href=url;
+  link.download="Sada-e-Naat-Processed.wav";
+  link.click();
+
+  setTimeout(()=>URL.revokeObjectURL(url),30000);
+  $("exportStatus").textContent="WAV Download તૈયાર છે! 🎉";
+ }catch(e){
+  $("exportStatus").textContent="Export error: "+e.message;
+ }
+};
+</script>
+</body>
+</html>
